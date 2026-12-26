@@ -1,12 +1,12 @@
 {
   "name": "agent-harness-bisect",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Diagnose plugin conflicts and startup issues across TUI, GUI, and headless agent harnesses.",
   "type": "module",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/fallicewyeah/pi-extension-bisect.git"
+    "url": "git+https://github.com/fallicewyeah/Agent-Harness-Bisect.git"
   },
   "keywords": ["agent-harness", "plugin", "tui", "gui", "headless", "bisect", "diagnostics", "compatibility", "profiling", "pi-package"],
   "engines": {

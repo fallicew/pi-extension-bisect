@@ -11,7 +11,14 @@ The package and primary command are now `agent-harness-bisect`. Existing scripts
 
 ## Quick start
 
-Use Node.js 22.19 or newer. From a source checkout:
+Use Node.js 22.19 or newer. Download the `.tgz` package from [GitHub Releases](https://github.com/fallicewyeah/Agent-Harness-Bisect/releases) and install it from the download directory:
+
+```sh
+npm install -g ./agent-harness-bisect-0.2.0.tgz
+agent-harness-bisect --help
+```
+
+Alternatively, run from a source checkout:
 
 ```sh
 npm ci
@@ -147,7 +154,7 @@ Replay uses **local files** and the currently selected harness. Use the same ada
 For [Pi](https://pi.dev/), install directly from GitHub:
 
 ```sh
-pi install git:github.com/fallicewyeah/pi-extension-bisect
+pi install git:github.com/fallicewyeah/Agent-Harness-Bisect
 ```
 
 From a checkout, use `pi install .` for a persistent installation or `pi -e .` for one session. In Pi, enter `/agent-harness-bisect` for the menu or `/agent-harness-bisect run` to start directly. These slash commands diagnose Pi itself; use the standalone CLI for adapters.

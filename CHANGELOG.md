@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## [0.2.0]
 
 - Rename the npm package and CLI to `agent-harness-bisect` and the Pi command to `/agent-harness-bisect`. Keep `pi-extension-bisect` and `/extension-bisect` as aliases.
 - Write `agent-harness-bisect-repro` and `agent-harness-bisect-repair` records while continuing to read records from the previous release.

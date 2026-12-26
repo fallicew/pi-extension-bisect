@@ -11,7 +11,14 @@ Agent Harness Bisect 用于找出导致智能体运行环境（Agent Harness）�
 
 ## 快速开始
 
-需要 Node.js 22.19 或更新版本。在源码目录运行：
+需要 Node.js 22.19 或更新版本。可从 [GitHub Releases](https://github.com/fallicewyeah/Agent-Harness-Bisect/releases) 下载 `.tgz` 安装包，在下载目录执行：
+
+```sh
+npm install -g ./agent-harness-bisect-0.2.0.tgz
+agent-harness-bisect --help
+```
+
+也可以在源码目录直接运行：
 
 ```sh
 npm ci
@@ -147,7 +154,7 @@ agent-harness-bisect run --jsonl
 可以从 GitHub 直接安装：
 
 ```sh
-pi install git:github.com/fallicewyeah/pi-extension-bisect
+pi install git:github.com/fallicewyeah/Agent-Harness-Bisect
 ```
 
 也可在源码目录执行 `pi install .` 持久安装，或用 `pi -e .` 临时加载。进入 Pi 后输入 `/agent-harness-bisect` 打开菜单，也可以输入 `/agent-harness-bisect run` 直接诊断。Pi 内的斜杠命令只诊断 Pi，接入其他宿主请使用独立 CLI。
