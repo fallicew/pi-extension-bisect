@@ -1,6 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import { runChild, diagnosticEnv } from './child.js';
-import { cleanText } from './common.js';
+import { WORKER_MARKER, cleanText } from './common.js';
+import { genericInventory } from './harness.js';
 
 const worker = fileURLToPath(new URL('./worker.js', import.meta.url));
 
@@ -21,7 +22,7 @@ async function callWorker(request, options = {}) {
     if (!line.trim()) continue;
     try {
       const value = JSON.parse(line);
-      if (value.marker === 'pi-bisect-worker-v1') { payload = value; break; }
+      if (value.marker === WORKER_MARKER || value.marker === 'pi-bisect-worker-v1') { payload = value; break; }
     } catch {}
   }
   if (!payload?.ok || result.code !== 0) {
@@ -31,9 +32,11 @@ async function callWorker(request, options = {}) {
 }
 
 export function inventory(request, options) {
+  if (request.host?.kind === 'generic') return Promise.resolve(genericInventory(request));
   return callWorker({ ...request, action: 'inventory' }, options);
 }
 
 export function installExactPackage(request, source, scope, overrides, options) {
+  if (request.host?.kind === 'generic') throw new Error('Package rollback is only available through the Pi integration.');
   return callWorker({ ...request, action: 'install', source, scope, overrides }, options);
 }

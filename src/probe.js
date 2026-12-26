@@ -2,8 +2,12 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
-import { diagnosticEnv, runChild } from './child.js';
-import { BUILTINS, DEFAULT_TIMEOUT_MS, cleanText, isBuiltin, newId, stripControls } from './common.js';
+import { diagnosticEnv, runChild, sanitizedEnv } from './child.js';
+import {
+  GENERIC_PLUGIN_ENV, GENERIC_PROBE_ENV, GENERIC_PROFILE_DIR_ENV,
+  GENERIC_PROJECT_CWD_ENV, GENERIC_UI_MODE_ENV, GENERIC_WORKSPACE_DIR_ENV, GENERIC_WORKSPACE_ENV,
+} from './harness.js';
+import { BUILTINS, DEFAULT_TIMEOUT_MS, PACKAGE_NAME, cleanText, isBuiltin, newId, stripControls } from './common.js';
 
 export function probeArgs(host, agentDir, paths) {
   return [host.cli, '--agent-dir', agentDir, '--offline', '--no-session', '--mode', 'rpc',
@@ -62,8 +66,129 @@ function dedupeIssues(issues) {
   return [...new Map(issues.map((entry) => [entry.signature, entry])).values()].slice(0, 50);
 }
 
-/** Load precisely the selected paths in the installed Pi CLI and await RPC readiness. */
+async function probeGeneric(candidates, options) {
+  if (options.signal?.aborted) {
+    return { status: 'cancelled', startupMs: null, elapsedMs: 0, exitCode: null, issues: [], warnings: [] };
+  }
+  const host = options.host;
+  const paths = candidates.map((candidate) => typeof candidate === 'string' ? candidate : candidate.path);
+  const profileDir = mkdtempSync(join(tmpdir(), 'agent-harness-profile-'));
+  const workspaceDir = options.workspace === 'project' ? options.cwd : mkdtempSync(join(tmpdir(), 'agent-harness-workspace-'));
+  const started = performance.now();
+  let announcedReady = false;
+  let announcedStartupMs = null;
+  const issues = [];
+  const warnings = [];
+  const issueSignatures = new Set();
+  const addIssue = (kind, message, path, event) => {
+    const value = issue(kind, message, profileDir, path, event);
+    if (!issueSignatures.has(value.signature)) {
+      issueSignatures.add(value.signature);
+      issues.push(value);
+    }
+  };
+  const isolatedEnv = host.profileMode === 'isolated' ? {
+    HOME: profileDir,
+    USERPROFILE: profileDir,
+    APPDATA: join(profileDir, 'AppData', 'Roaming'),
+    LOCALAPPDATA: join(profileDir, 'AppData', 'Local'),
+    XDG_CONFIG_HOME: join(profileDir, '.config'),
+    XDG_CACHE_HOME: join(profileDir, '.cache'),
+    XDG_DATA_HOME: join(profileDir, '.local', 'share'),
+  } : {};
+  for (const path of [isolatedEnv.APPDATA, isolatedEnv.LOCALAPPDATA, isolatedEnv.XDG_CONFIG_HOME,
+    isolatedEnv.XDG_CACHE_HOME, isolatedEnv.XDG_DATA_HOME].filter(Boolean)) mkdirSync(path, { recursive: true, mode: 0o700 });
+
+  try {
+    const result = await runChild(host.command, host.args, {
+      // Keep adapter-relative command arguments stable. The wrapper receives the
+      // requested workspace explicitly and chooses how to launch TUI or GUI.
+      cwd: host.root,
+      env: sanitizedEnv({
+        ...host.env,
+        ...isolatedEnv,
+        [GENERIC_PROBE_ENV]: '1',
+        [GENERIC_PLUGIN_ENV]: JSON.stringify(paths),
+        [GENERIC_PROJECT_CWD_ENV]: options.cwd,
+        [GENERIC_UI_MODE_ENV]: host.uiMode,
+        [GENERIC_WORKSPACE_ENV]: options.workspace || 'scratch',
+        [GENERIC_WORKSPACE_DIR_ENV]: workspaceDir,
+        [GENERIC_PROFILE_DIR_ENV]: profileDir,
+      }),
+      signal: options.signal,
+      timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+      closeInput: true,
+      onLine: host.protocol === 'jsonl' ? (line) => {
+        if (!line.trim()) return;
+        let record;
+        try { record = JSON.parse(line); } catch {
+          throw new Error('Harness adapter emitted invalid JSONL output.');
+        }
+        if (!record || typeof record !== 'object' || Array.isArray(record) || typeof record.type !== 'string') {
+          throw new Error('Harness adapter emitted an invalid protocol record.');
+        }
+        if (record.type === 'ready') {
+          if (announcedReady) throw new Error('Harness adapter emitted more than one ready event.');
+          announcedReady = true;
+          if (record.startupMs !== undefined) {
+            if (!Number.isFinite(record.startupMs) || record.startupMs < 0) throw new Error('Invalid startupMs in ready event.');
+            announcedStartupMs = Math.round(record.startupMs);
+          }
+        } else if (record.type === 'issue' || record.type === 'error') {
+          addIssue(cleanText(record.kind || 'harness-error', 120), record.message || 'Harness reported an error',
+            typeof record.path === 'string' ? record.path : undefined,
+            typeof record.event === 'string' ? record.event : undefined);
+        } else if (record.type === 'warning') {
+          warnings.push(cleanText(record.message || 'Harness warning'));
+        } else if (record.type !== 'progress' && record.type !== 'log') {
+          throw new Error(`Unknown harness adapter event: ${cleanText(record.type, 120)}`);
+        }
+      } : undefined,
+    });
+    if (result.reason === 'aborted') {
+      return { status: 'cancelled', startupMs: null, elapsedMs: result.elapsedMs, exitCode: result.code,
+        signal: result.signal, issues, warnings: [...new Set(warnings)], stopReason: result.reason };
+    }
+    let status = 'pass';
+    if (result.reason === 'spawn-error' || result.reason === 'protocol-error') {
+      status = 'inconclusive';
+      addIssue('infrastructure', result.error || result.reason);
+    } else if (result.reason) {
+      status = 'fail';
+      addIssue(result.reason === 'timeout' ? announcedReady ? 'timeout-shutdown' : 'timeout-startup' : result.reason,
+        result.error || `Harness probe stopped: ${result.reason}`);
+    } else if (!host.successCodes.includes(result.code)) {
+      status = 'fail';
+      const excerpt = cleanText(result.stderr.trim() || result.stdout.trim(), 4000);
+      addIssue('process-exit', `Harness probe exited with ${result.code ?? result.signal ?? 'unknown status'}${excerpt ? `: ${excerpt}` : ''}`);
+    }
+    if (host.protocol === 'jsonl' && !announcedReady && status === 'pass') {
+      status = 'inconclusive';
+      addIssue('protocol-not-ready', 'Harness adapter exited successfully without a ready event.');
+    }
+    if (issues.length && status === 'pass') status = 'fail';
+    const elapsed = Math.round(performance.now() - started);
+    return {
+      status,
+      startupMs: status === 'pass' ? announcedStartupMs ?? elapsed : null,
+      elapsedMs: result.elapsedMs,
+      exitCode: result.code,
+      signal: result.signal,
+      issues: dedupeIssues(issues),
+      warnings: [...new Set(warnings)].slice(0, 30),
+      ...(status !== 'pass' && result.stderr.trim() ? { stderrExcerpt: cleanText(result.stderr.trim().slice(-5000)) } : {}),
+      ...(result.reason ? { stopReason: result.reason } : {}),
+    };
+  } finally {
+    for (const path of [profileDir, workspaceDir === options.cwd ? null : workspaceDir].filter(Boolean)) {
+      try { rmSync(path, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }); } catch {}
+    }
+  }
+}
+
+/** Load precisely the selected paths in the installed harness and await readiness. */
 export async function probe(candidates, options) {
+  if (options.host?.kind === 'generic') return probeGeneric(candidates, options);
   if (options.signal?.aborted) {
     return { status: 'cancelled', startupMs: null, elapsedMs: 0, exitCode: null, issues: [], warnings: [] };
   }
@@ -71,7 +196,7 @@ export async function probe(candidates, options) {
   for (const path of paths) {
     if (isBuiltin(path) && !BUILTINS.includes(path.slice('builtin:'.length))) throw new Error(`Unknown built-in extension: ${path}`);
   }
-  const root = mkdtempSync(join(tmpdir(), 'pi-extension-bisect-'));
+  const root = mkdtempSync(join(tmpdir(), `${PACKAGE_NAME}-`));
   try {
     const agentDir = setupProfile(root);
     const scratch = join(root, 'workspace');

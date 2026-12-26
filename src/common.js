@@ -3,7 +3,9 @@ import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from 'nod
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 
-export const PACKAGE_NAME = 'pi-extension-bisect';
+export const PACKAGE_NAME = 'agent-harness-bisect';
+export const LEGACY_PACKAGE_NAME = 'pi-extension-bisect';
+export const WORKER_MARKER = `${PACKAGE_NAME}-worker-v1`;
 export const SCHEMA_VERSION = 1;
 export const BUILTINS = ['mcp', 'llama.cpp', 'codemode', 'tool-search'];
 export const DEFAULT_TIMEOUT_MS = 20_000;

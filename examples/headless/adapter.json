@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "name": "Command registry demo",
+  "uiMode": "headless",
+  "protocol": "exit-code",
+  "command": "node",
+  "args": ["./probe.mjs"],
+  "plugins": ["./review.json", "./toolkit.json"]
+}

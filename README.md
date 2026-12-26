@@ -1,129 +1,181 @@
-# pi-extension-bisect
+# Agent Harness Bisect
 
-Find the extension or combination of extensions that breaks [Pi](https://pi.dev/). Diagnose startup failures by repeatedly launching the installed Pi version with smaller extension sets. Measure startup overhead, inspect compatibility metadata, replay a failure, and apply reversible configuration changes.
+[简体中文](README.zh-CN.md)
+
+Find the plugin or combination of plugins that prevents an agent harness from starting. Agent Harness Bisect runs the harness with different plugin sets, measures startup overhead, and saves failures for replay. The same CLI works with terminal (TUI), desktop (GUI), and headless harnesses.
+
+- **With an adapter:** supply a command that loads the selected plugins and reports startup success or failure. Pi is not required.
+- **With [Pi](https://pi.dev/):** the built-in integration discovers installed extensions and provides an interactive menu and reversible repairs.
+
+The package and primary command are now `agent-harness-bisect`. Existing scripts can still call `pi-extension-bisect`, and the Pi command `/extension-bisect` remains an alias for `/agent-harness-bisect`.
 
 ## Quick start
 
-Requirements: Node.js 22.19+ and a Node-based Pi installation. Tested with Pi 1.10.0 on Windows. The standalone CLI detects managed Pi installations and common npm installation layouts. Use `--pi-root` for a specific installed Pi package directory.
-
-Install directly from GitHub.
-
-```sh
-pi install git:github.com/fallicew/pi-extension-bisect
-```
-
-From a source checkout:
+Use Node.js 22.19 or newer. From a source checkout:
 
 ```sh
 npm ci
-pi -e .
+node bin/agent-harness-bisect.js --help
 ```
 
-Enter `/extension-bisect` in Pi to open the diagnostic menu. Choose **Run automatic conflict bisect** to test the configured extension entries. Each trial starts a fresh child process, with an independent temporary profile and a working directory created for the diagnostic.
+### Try it without installing a harness
 
-Install the checkout as a Pi package with `pi install .`. The package manifest includes the `pi-package` keyword for the Pi package gallery.
-
-### When Pi fails to start
-
-The standalone CLI works independently of the extension runtime:
+From the checkout, run the [headless demo](examples/headless/adapter.json):
 
 ```sh
-node bin/pi-extension-bisect.js list
-node bin/pi-extension-bisect.js run
+node bin/agent-harness-bisect.js run --harness-adapter ./examples/headless/adapter.json
 ```
 
-Use `--cwd` to select the affected project and `--agent-dir` to select its Pi profile. `--trust-project` includes project resources for that invocation when you trust the project. With an interactive Pi session, the diagnostic respects the session's project-trust decision.
+The [demo runner](examples/headless/probe.mjs) reads two JSON plugins. Each works alone, but both register `review`. Expect `isolated` with `review.json` and `toolkit.json` listed together. This demonstrates the adapter protocol; it does not inspect your installed plugins.
 
-You can also launch the extension by itself:
+### Diagnose your project
+
+To use the shorter command from any project, install the checkout with `npm install -g .`. Otherwise, replace `agent-harness-bisect` in the examples with `node /path/to/checkout/bin/agent-harness-bisect.js`.
+
+In a **trusted** project, [configure an adapter](#connect-a-harness) or use the [Pi integration](#pi-integration). Check the selected harness and plugin list before launching probes:
 
 ```sh
-pi --offline -ne -e .
+agent-harness-bisect list
+agent-harness-bisect run
 ```
 
-The menu then inspects the configured extensions for the selected profile. Pi's `--approve` flag includes trusted project resources in a recovery launch.
+Use `--cwd /path/to/project` to select a different project. The CLI looks for an adapter in this order:
+
+1. `--harness-adapter /path/to/adapter.json`
+2. `AGENT_HARNESS_ADAPTER` environment variable
+3. `.agent-harness.json` in the selected project
+4. `.agent-harness/extension-bisect.json` in the selected project
+5. `~/.agent-harness/extension-bisect.json`
+
+If none is present, the CLI looks for an installed Pi runtime. `--pi-root /path/to/pi-coding-agent` bypasses adapter discovery. An adapter is executable configuration: review its command, runner, and plugin paths before starting a diagnostic. Temporary profiles are **not** a security sandbox.
 
 ## Commands
 
-| Pi command | Function |
+| CLI action | What it does |
 | --- | --- |
-| `/extension-bisect` | Open the menu |
-| `/extension-bisect list` | List extension IDs, state, scope, package version, and compatibility status |
-| `/extension-bisect run [ids...]` | Isolate the selected startup failure |
-| `/extension-bisect profile [ids...]` | Measure the median standalone startup overhead of each entry and the full set |
-| `/extension-bisect check [ids...]` | Check declared Pi/Node version ranges and perform startup probes |
-| `/extension-bisect replay <repro.json>` | Rerun a saved reproduction and report detected version or entry-point drift |
-| `/extension-bisect disable [id]` | Preview and confirm a configuration change |
-| `/extension-bisect rollback [id version]` | Install and pin an exact npm package version |
-| `/extension-bisect undo [repair.json]` | Restore an earlier extension configuration or package version |
-
-The standalone binary accepts the same action names, without the leading slash. For a local checkout, replace `pi-extension-bisect` with `node bin/pi-extension-bisect.js`. Run `pi-extension-bisect --help` for every option. The `--json` flag provides structured CLI output.
+| `list` | Show the selected harness, plugin IDs, and missing paths. |
+| `run [ids...]` | Find a plugin or combination that reproduces a startup failure. |
+| `profile [ids...]` | Compare median startup times for an empty baseline, individual plugins, and the full set. |
+| `check [ids...]` | Test individual plugins and the full set. Pi also checks declared Pi and Node version ranges. |
+| `replay <repro.json>` | Run a saved plugin set again and report changes in versions or entry files. |
 
 ```sh
-pi-extension-bisect run --match "conflicts with" --repeats 2
-pi-extension-bisect profile --repeats 3 --timeout-ms 30000
-pi-extension-bisect run --only -e /path/to/a.ts -e /path/to/b.ts
+agent-harness-bisect run --match "duplicate command" --repeats 2
+agent-harness-bisect profile --repeats 3 --timeout-ms 30000
+agent-harness-bisect check --harness-adapter ./adapter.json -e ./plugins/a -e ./plugins/b
+agent-harness-bisect replay ./reports/example/repro.json
 ```
 
-Use the IDs from `list` to select a subset. `--only` restricts the inventory to the explicitly supplied sources. `--no-mcp` omits Pi's built-in MCP extension. The default per-process deadline is 20 seconds and the default probe budget is 120 runs. `--workspace project` runs the selected extension code with the project's actual working directory.
+Use IDs from `list` to limit a diagnostic. For adapters, repeated `-e` paths **replace** the configured `plugins` for that invocation. The default deadline is 20 seconds per probe and the default budget is 120 probes. `--workspace project` requests the actual project directory instead of a fresh scratch workspace.
 
-## Diagnosis and results
+## Connect a harness
 
-The bisect starts with an empty baseline and repeats the full-set probe. Delta debugging tests subsets and their complements against the chosen error signature, with fresh confirmation runs and removal checks. The result is a 1-minimal reproducing set for the observed error. Individual failing extensions and interactions between multiple entries are both supported. The report also records full-set probes with individual culprits removed, when the run budget permits.
+An adapter describes **one startup trial**. For example, save this as `.agent-harness.json` next to your project's `scripts/` and `plugins/` directories:
 
-```text
-Pi 1.10.0 · bisect · isolated
-Verified culprit entries
-  e-…  fixture-a / extensions/index.ts
-  e-…  fixture-b / extensions/index.ts
-Disable preview: fixture-a / extensions/index.ts → passed
+```json
+{
+  "schemaVersion": 1,
+  "name": "my-agent-harness",
+  "version": "1.0.0",
+  "uiMode": "gui",
+  "protocol": "jsonl",
+  "profileMode": "isolated",
+  "command": "node",
+  "args": ["./scripts/harness-probe.mjs"],
+  "plugins": ["./plugins/a", "./plugins/b"],
+  "successCodes": [0]
+}
 ```
 
-A baseline failure, incomplete resource discovery, inconsistent observations, cancellation, or exhausted run budget has its own result status. A clean run indicates that the selected failure could not be reproduced in the diagnostic environment.
+Replace the example paths and supply `scripts/harness-probe.mjs` for your harness. The command runs from the adapter directory. The runner must load **only** the paths in `AGENT_HARNESS_PLUGINS_JSON`, including **no plugins** when it receives `[]`. Disable the harness's normal plugin auto-loading during trials. Wait for initialization, report errors, shut down the application, and exit.
 
-Profile results measure the elapsed time from process launch to RPC readiness. Individual startup overhead is estimated by subtracting the median empty baseline from the median single-entry startup time. Filesystem caches, machine load, shared initialization, and concurrent work can influence these measurements.
+`uiMode` describes the target, not the diagnostic interface. A TUI runner might use RPC or a pseudo-terminal, a GUI runner might watch IPC or logs, and a headless runner might call a startup check directly. Choosing `gui` alone does not automate a desktop application.
 
-The compatibility check combines the installed Pi and Node versions, declared peer and engine ranges, and actual startup results. Packages without declared Pi constraints receive an `unknown` metadata status.
+### Runner input
+
+| Environment variable | Value |
+| --- | --- |
+| `AGENT_HARNESS_PROBE` | `1` during a diagnostic trial |
+| `AGENT_HARNESS_PLUGINS_JSON` | Ordered JSON array of absolute plugin paths for this trial |
+| `AGENT_HARNESS_PROJECT_CWD` | Project under diagnosis |
+| `AGENT_HARNESS_WORKSPACE` | `scratch` (default) or `project` |
+| `AGENT_HARNESS_WORKSPACE_DIR` | Working directory to use when launching the target harness |
+| `AGENT_HARNESS_PROFILE_DIR` | Temporary profile for this trial |
+| `AGENT_HARNESS_UI_MODE` | `tui`, `gui`, or `headless` (default) |
+
+By default, `profileMode: "isolated"` redirects common HOME, XDG, and AppData paths into the temporary profile. Use `"inherit"` only if the harness needs your normal profile. In both modes the runner receives a reduced environment and runs with your OS permissions.
+
+### Runner output
+
+- **`exit-code`** (default): exit with a code in `successCodes` (default `[0]`) on success. On failure, use another code and write a consistent error message to stderr.
+- **`jsonl`**: emit one newline-terminated JSON record per line on stdout. A successful trial requires exactly one `ready` event, no `issue` or `error` events, and a success exit code. `warning` does not fail the trial. `progress` and `log` are accepted. A success exit code without `ready` is inconclusive. Send unstructured logs to stderr.
+
+Example events from a trial that starts but reports a plugin error:
+
+```jsonl
+{"type":"ready","startupMs":420}
+{"type":"warning","message":"Optional integration unavailable"}
+{"type":"issue","kind":"plugin-load","message":"Plugin failed to initialize","path":"/path/to/plugin"}
+```
+
+### Connect a frontend
+
+The CLI's output format is independent of the runner protocol. A GUI, TUI, or CI client can request one result with `--json`, or stream updates with:
+
+```sh
+agent-harness-bisect run --jsonl
+```
+
+Read `progress` records followed by a final `result` containing `data`, or an `error` containing `message` if the command fails. Send SIGINT or SIGTERM to cancel an active diagnostic.
+
+## Interpret the results
+
+`run` first tests the empty baseline and repeats the full set. It then tries subsets and their complements, matching the selected error rather than any failure. An `isolated` result means the reduced set was verified: removing any one member clears that error in the reduced set. The report also tests removals against the original set when budget permits. These are trials, **not configuration changes**.
+
+`baseline-failed` means the harness failed even with no plugins selected. `not-reproduced` means the tested environment started successfully. Missing resources, unstable observations, cancellation, and exhausted budgets have separate statuses.
+
+`profile` subtracts the median empty baseline from each plugin's median. Adapters can provide `startupMs` in `ready`; otherwise the measurement includes the runner's total runtime. Pi measures time to RPC readiness. System load and filesystem caches can affect the numbers. Generic adapters have `unknown` compatibility metadata; use the actual `check` results to assess startup.
 
 ### Reports and replay
 
-Reports are saved under `<agent-dir>/extension-bisect/reports/` by default. Use `--out` to choose a different directory. The JSON report contains selected entry points, versions, observed errors, per-probe outcomes, timings, and the diagnostic scope. A reproducing set also produces `repro.json`, which stores the ordered local extension paths and the target error.
+Each diagnostic writes `report.json` under `<agent-dir>/extension-bisect/reports/`. The base directory defaults to `~/.agent-harness` for adapters or the Pi profile for Pi. Use `--out DIR` to override the report directory. When a reproducing set is available, `repro.json` records the ordered paths and selected error.
+
+Replay uses **local files** and the currently selected harness. Use the same adapter or Pi installation as the original run. Reports include local paths and error excerpts; review them before sharing. The CLI still reads reproduction and Pi recovery records created under the previous name.
+
+## Pi integration
+
+For [Pi](https://pi.dev/), install directly from GitHub:
 
 ```sh
-pi-extension-bisect replay /path/to/repro.json
+pi install git:github.com/fallicewyeah/pi-extension-bisect
 ```
 
-Replays use the installed extension files on your machine. Entry-point hashes and Pi/Node versions help identify changes since diagnosis. Review reports before sharing them because they contain local paths and diagnostic error excerpts.
+From a checkout, use `pi install .` for a persistent installation or `pi -e .` for one session. In Pi, enter `/agent-harness-bisect` for the menu or `/agent-harness-bisect run` to start directly. These slash commands diagnose Pi itself; use the standalone CLI for adapters.
 
-## Disable, rollback, and recovery
+If normal startup fails, run the CLI outside Pi or launch only the diagnostic extension with `pi --offline -ne -e .`. The native probe uses a temporary model configuration, requests RPC `get_state`, and checks loading, registration, session initialization, resource discovery, and shutdown. It does not exercise terminal-only interactions or model-driven tool calls.
 
-After a verified bisect, press **D** in the result screen to select an extension to disable. Pi's resource resolver checks that the proposed filter removes the chosen entry and preserves the other resolved resources. The change is applied after confirmation.
+Use `--agent-dir` for a specific Pi profile, `--only -e ./plugin.ts` to test explicit sources only, and `--no-mcp` to omit Pi's built-in MCP extension. `--trust-project` and `--ignore-project` control **Pi resource discovery**, not adapter selection. Interactive Pi respects the session's project trust decision.
 
-The standalone CLI previews changes by default and applies them with `--yes`:
+### Repairs (Pi only)
+
+After a verified run, press **D** in the Pi result screen to select an extension to disable. The CLI previews repairs by default. Review the preview, then repeat the command with `--yes` to apply it:
 
 ```sh
-pi-extension-bisect disable <id> --yes
-pi-extension-bisect rollback <id> 1.2.3 --yes
-pi-extension-bisect undo /path/to/repair.json --yes
+agent-harness-bisect disable <id>
+agent-harness-bisect rollback <id> 1.2.3
+agent-harness-bisect undo /path/to/repair.json
 ```
 
-Repairs save a local recovery record under `<agent-dir>/extension-bisect/repairs/`, lock the affected settings, check for concurrent edits, and preserve unrelated settings fields. Undo restores the recorded field. Rollback supports configured packages in Pi's managed npm storage. It uses Pi's package manager and pins the requested version. Reinstallation requires that the version is available from the configured npm registry or cache. The recovery record stores both top-level versions and the affected settings field.
-
-Restart Pi to load the repaired configuration. When recovering from a startup error, start a normal Pi process after applying the repair.
-
-## Diagnostic scope
-
-This release exercises extension loading, registration conflicts reported by Pi, RPC session initialization, resource-discovery hooks, and process shutdown. It runs an offline Pi process with a temporary model configuration and sends a `get_state` request. Terminal-only UI behavior and model-driven tool interactions are outside the probe's coverage. Plugins that depend on custom profiles, credentials, MCP configuration, or project state can behave differently in these trials.
-
-Child processes run with your operating-system permissions. Diagnose extension code and replay files you trust. Temporary profiles, a reduced environment, deadlines, output limits, and process termination keep diagnostic trials separate from the active Pi process. The standalone discovery worker uses Pi's resource resolver and may invoke the configured package manager to locate installed packages.
+Pi's resolver verifies that disabling one entry preserves the other resolved resources. Repairs lock settings, check for concurrent edits, and save a recovery record under `<agent-dir>/extension-bisect/repairs/`. Rollback pins an exact version of a Pi-managed npm package; restoring it requires the original version in the registry or cache. Restart Pi after applying or undoing a repair.
 
 ## Development
 
 ```sh
 npm ci
 npm test
-npm pack
+npm pack --dry-run
 ```
 
-The test suite covers single and multi-entry interactions, failure-signature matching, run limits, timing, discovery and filtering, actual Pi RPC startup, reproduction, configuration recovery, and npm version changes through a deterministic test package manager. Set `PI_BISECT_PI_ROOT` to the installed Pi package directory if the integration tests cannot locate Pi.
+The tests cover plugin interactions, timing, CLI aliases, the headless demo, a simulated GUI adapter, and native Pi RPC and recovery. Set `PI_BISECT_PI_ROOT` to an installed Pi package directory to run Pi integration tests when automatic discovery cannot find it.
 
-MIT licensed.
+[MIT license](LICENSE) · [Changelog](CHANGELOG.md)

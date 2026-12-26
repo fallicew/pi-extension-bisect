@@ -102,7 +102,7 @@ export function findHost(explicitRoot) {
   }
   const managed = managedInstall(join(homedir(), '.pi', 'agent', 'install'));
   if (managed) return managed;
-  throw new Error('Pi installation not found. Set --pi-root to the installed pi-coding-agent package directory.');
+  throw new Error('No harness adapter or Pi installation found. Specify --harness-adapter <file> or --pi-root <directory>.');
 }
 
 export async function loadSdk(host) {

@@ -4,18 +4,18 @@ import { MAX_OUTPUT_BYTES, cleanText } from './common.js';
 
 // Preserve the environment needed to launch executables without forwarding session
 // identifiers, API-key variables, Node injection flags, or proxy credentials.
-export function diagnosticEnv(agentDir) {
+export function sanitizedEnv(extra = {}) {
   const allowed = /^(path|pathext|systemroot|systemdrive|windir|comspec|temp|tmp|tmpdir|home|userprofile|appdata|localappdata|programfiles(?:\(x86\))?|programdata|lang|language|lc_.*|user|username|logname|shel[l]|term|xdg_(?:config|cache|data|runtime)_.*|homedrive|homepath)$/i;
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => allowed.test(key)));
-  return {
-    ...env,
+  return { ...env, GIT_TERMINAL_PROMPT: '0', NO_COLOR: '1', FORCE_COLOR: '0', ...extra };
+}
+
+export function diagnosticEnv(agentDir) {
+  return sanitizedEnv({
     PI_CODING_AGENT_DIR: agentDir,
     PI_OFFLINE: '1',
     PI_SKIP_VERSION_CHECK: '1',
-    GIT_TERMINAL_PROMPT: '0',
-    NO_COLOR: '1',
-    FORCE_COLOR: '0',
-  };
+  });
 }
 
 function terminateTree(child) {
@@ -44,7 +44,7 @@ function terminateTree(child) {
   }
 }
 
-/** A bounded, shell-free subprocess. onLine may write RPC replies or close stdin. */
+/** A bounded, shell-free subprocess. onLine may process protocol records or write replies. */
 export function runChild(command, args, options = {}) {
   const started = performance.now();
   if (options.signal?.aborted) {
@@ -144,7 +144,7 @@ export function runChild(command, args, options = {}) {
     });
     child.once('close', (code, signal) => finish(code, signal));
     if (options.input !== undefined) io.send(options.input);
-    if (!options.onLine) io.end();
+    if (options.closeInput || !options.onLine) io.end();
     if (options.signal?.aborted) abort();
   });
 }

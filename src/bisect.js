@@ -37,7 +37,7 @@ export async function bisect(candidates, options) {
     trace.push({ index: trace.length + 1, phase, ids, result });
     if (result.status === 'cancelled') throw new DiagnosticStop('cancelled', 'Diagnostic cancelled.');
     if (result.status === 'inconclusive') {
-      throw new DiagnosticStop('inconclusive', result.issues?.[0]?.message || 'The Pi probe could not complete.');
+      throw new DiagnosticStop('inconclusive', result.issues?.[0]?.message || 'The harness probe could not complete.');
     }
     cache.set(key, result);
     return result;
@@ -56,9 +56,9 @@ export async function bisect(candidates, options) {
   try {
     for (let attempt = 0; attempt < repeats; attempt++) {
       baseline = await run([], 'baseline', true);
-      if (baseline.status !== 'pass') return report('baseline-failed', 'Pi failed with zero selected extensions.');
+      if (baseline.status !== 'pass') return report('baseline-failed', 'The harness failed to start with no plugins selected.');
     }
-    if (!current.length) return report('no-candidates', 'There are no enabled extensions to test.');
+    if (!current.length) return report('no-candidates', 'There are no enabled plugins to test.');
     initial = await run(current, 'full-set', true);
     if (initial.status === 'pass') {
       // A clean run is repeated before declaring that the failure was not reproduced.
@@ -66,13 +66,13 @@ export async function bisect(candidates, options) {
         const repeated = await run(current, 'confirm-full-set', true);
         if (repeated.status !== 'pass') return report('unstable', 'The full set produced inconsistent results.');
       }
-      return report('not-reproduced', 'The full extension set started successfully.');
+      return report('not-reproduced', 'The full plugin set started successfully.');
     }
     target = chooseTarget(initial, options.match);
     if (!target) return report('target-not-found', 'The requested error was absent from the full-set failure.');
     for (let attempt = 1; attempt < repeats; attempt++) {
       if (!matchesTarget(await run(current, 'confirm-full-set', true), target)) {
-        return report('unstable', 'The selected failure did not repeat with the full extension set.');
+        return report('unstable', 'The selected failure did not repeat with the full plugin set.');
       }
     }
     fullConfirmed = true;
@@ -127,8 +127,8 @@ export async function bisect(candidates, options) {
       }
     }
     return report('isolated', current.length === 1
-      ? 'One extension independently reproduces the selected startup failure.'
-      : 'This extension combination reproduces the selected failure. Removing any one member eliminates that signature in the reduced set.');
+      ? 'One plugin independently reproduces the selected startup failure.'
+      : 'This plugin combination reproduces the selected failure. Removing any one member eliminates that signature in the reduced set.');
   } catch (error) {
     if (error instanceof DiagnosticStop) return report(error.status, error.message);
     throw error;

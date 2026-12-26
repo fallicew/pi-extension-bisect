@@ -1,24 +1,25 @@
 {
-  "name": "pi-extension-bisect",
+  "name": "agent-harness-bisect",
   "version": "0.1.0",
-  "description": "Isolate failing Pi extensions and extension combinations with repeatable startup probes, timing, compatibility checks, and reversible fixes.",
+  "description": "Diagnose plugin conflicts and startup issues across TUI, GUI, and headless agent harnesses.",
   "type": "module",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/fallicew/pi-extension-bisect.git"
+    "url": "git+https://github.com/fallicewyeah/pi-extension-bisect.git"
   },
-  "keywords": ["pi-package", "pi-extension", "pi-coding-agent", "bisect", "diagnostics", "compatibility", "profiling"],
+  "keywords": ["agent-harness", "plugin", "tui", "gui", "headless", "bisect", "diagnostics", "compatibility", "profiling", "pi-package"],
   "engines": {
     "node": ">=22.19.0"
   },
   "bin": {
+    "agent-harness-bisect": "./bin/agent-harness-bisect.js",
     "pi-extension-bisect": "./bin/pi-extension-bisect.js"
   },
   "pi": {
     "extensions": ["./src/extension.js"]
   },
-  "files": ["src/", "bin/", "README.md", "CHANGELOG.md", "LICENSE"],
+  "files": ["src/", "bin/", "examples/headless/", "README.md", "README.zh-CN.md", "CHANGELOG.md", "LICENSE"],
   "scripts": {
     "test": "node --test test/*.test.js",
     "test:integration": "node --test test/integration.test.js",

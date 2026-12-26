@@ -3,12 +3,14 @@ import semver from 'semver';
 import { existsSync, mkdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative } from 'node:path';
 import {
-  SCHEMA_VERSION, absolutePath, assertRegularSettings, cleanText, digest, fileExists,
+  LEGACY_PACKAGE_NAME, PACKAGE_NAME, SCHEMA_VERSION, absolutePath, assertRegularSettings, cleanText, digest, fileExists,
   isBuiltin, newId, parseObject, pathKey, readJson, readOptionalText,
 } from './common.js';
 import { findCandidate, npmPackageName, packageSource, settingsPaths } from './inventory.js';
 import { inventory, installExactPackage } from './service.js';
 import { createArtifactDir, writeJsonFile } from './reports.js';
+
+const REPAIR_KIND = `${PACKAGE_NAME}-repair`;
 
 function fieldState(data, key) {
   return Object.hasOwn(data, key) ? { present: true, value: data[key] } : { present: false };
@@ -216,7 +218,7 @@ function saveJournal(plan) {
   const directory = createArtifactDir(join(plan.request.agentDir, 'extension-bisect', 'repairs'), plan.action);
   const record = {
     schemaVersion: SCHEMA_VERSION,
-    kind: 'pi-extension-bisect-repair',
+    kind: REPAIR_KIND,
     action: plan.action,
     updatedAt: new Date().toISOString(),
     agentDir: plan.request.agentDir,
@@ -300,7 +302,7 @@ function validFieldState(state, field) {
 
 export function readRepairRecord(request, file) {
   const record = readJson(file, 8 * 1024 * 1024);
-  if (record.schemaVersion !== SCHEMA_VERSION || record.kind !== 'pi-extension-bisect-repair' ||
+  if (record.schemaVersion !== SCHEMA_VERSION || ![REPAIR_KIND, `${LEGACY_PACKAGE_NAME}-repair`].includes(record.kind) ||
       !['disable', 'rollback'].includes(record.action) || !['user', 'project'].includes(record.scope) ||
       !['packages', 'extensions'].includes(record.field) || !validFieldState(record.before, record.field) ||
       !validFieldState(record.after, record.field) || typeof record.hadFile !== 'boolean' ||

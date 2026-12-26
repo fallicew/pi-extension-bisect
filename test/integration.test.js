@@ -136,7 +136,11 @@ test('disables one entry of a multi-extension npm package and preserves its othe
   assert.equal(modified.theme, 'dark');
   modified.theme = 'light';
   writeJson(settings, modified);
-  await undo(request, readRepairRecord(request, result.journal));
+  const record = readRepairRecord(request, result.journal);
+  assert.equal(record.kind, 'agent-harness-bisect-repair');
+  const legacy = join(request.agentDir, 'legacy-repair.json');
+  writeJson(legacy, { ...record, kind: 'pi-extension-bisect-repair' });
+  await undo(request, readRepairRecord(request, legacy));
   assert.deepEqual(readJson(settings), { packages: ['npm:fixture-package'], theme: 'light' });
   assert.equal((await inventory(request)).candidates.find((entry) => entry.id === candidate.id).enabled, true);
 });
@@ -203,15 +207,16 @@ test('recovers the old npm version after a partial installation failure', requir
   assert.equal(existsSync(join(pkgRoot, 'extensions', 'a.ts')), true);
 });
 
-test('registers the actual Pi slash command and handles it via RPC', requireHost, async (t) => {
+test('registers and handles both the new Pi slash command and its legacy alias via RPC', requireHost, async (t) => {
   const { request } = testProfile(t);
   writeJson(join(request.agentDir, 'settings.json'), { defaultProvider: 'pi-bisect-probe', defaultModel: 'startup' });
   writeJson(join(request.agentDir, 'models.json'), { providers: { 'pi-bisect-probe': {
     baseUrl: 'http://127.0.0.1:9/v1', api: 'openai-completions', apiKey: 'fixture', models: [{ id: 'startup' }],
   } } });
   const notifications = [];
-  let registered = false;
-  let handled = false;
+  const names = ['agent-harness-bisect', 'extension-bisect'];
+  const handled = [];
+  let registered = [];
   const result = await runChild(process.execPath, probeArgs(host, request.agentDir, [extensionEntryPath()]), {
     cwd: request.cwd, env: diagnosticEnv(request.agentDir), timeoutMs: 15000,
     input: JSON.stringify({ type: 'get_commands', id: 'commands' }) + '\n',
@@ -219,15 +224,23 @@ test('registers the actual Pi slash command and handles it via RPC', requireHost
       if (!line.startsWith('{')) return;
       const record = JSON.parse(line);
       if (record.type === 'extension_ui_request' && record.method === 'notify') notifications.push(record.message);
-      if (record.type === 'response' && record.id === 'commands') {
-        registered = JSON.stringify(record.data).includes('extension-bisect');
-        io.send(JSON.stringify({ type: 'prompt', id: 'command', message: '/extension-bisect list --only' }) + '\n');
+      if (record.type !== 'response') return;
+      if (record.id === 'commands') {
+        registered = record.data.commands.filter(({ source }) => source === 'extension').map(({ name }) => name);
+        if (!names.every((name) => registered.includes(name))) return io.end();
+        io.send(JSON.stringify({ type: 'prompt', id: 'primary', message: '/agent-harness-bisect list --only' }) + '\n');
+      } else if (record.id === 'primary') {
+        handled.push(record.data?.disposition);
+        io.send(JSON.stringify({ type: 'prompt', id: 'legacy', message: '/extension-bisect help' }) + '\n');
+      } else if (record.id === 'legacy') {
+        handled.push(record.data?.disposition);
+        io.end();
       }
-      if (record.type === 'response' && record.id === 'command') { handled = record.success; io.end(); }
     },
   });
   assert.equal(result.code, 0, result.stderr);
-  assert.equal(registered, true);
-  assert.equal(handled, true);
+  for (const name of names) assert.ok(registered.includes(name), `Missing /${name}`);
+  assert.deepEqual(handled, ['handled', 'handled']);
+  assert.ok(notifications.some((message) => message.includes('/agent-harness-bisect run')));
   assert.ok(notifications.some((message) => /enabled \/ .* entries/.test(message)), JSON.stringify(notifications));
 });

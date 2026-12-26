@@ -2,14 +2,15 @@ import { getAgentDir, getPackageDir, parseArgs } from '@earendil-works/pi-coding
 import { Text, matchesKey, truncateToWidth } from '@earendil-works/pi-tui';
 import { ACTIONS, helpText, parseCommand, splitCommand } from './commands.js';
 import { findHost, resolveCliSource } from './host.js';
-import { absolutePath, cleanText } from './common.js';
+import { PACKAGE_NAME, absolutePath, cleanText } from './common.js';
 import { npmPackageName } from './inventory.js';
 import { inventory } from './service.js';
 import { inventoryText, resultText, runDiagnostic, runReplay } from './app.js';
 import { applyPlan, describePlan, planDisable, planRollback, readRepairRecord, undo } from './repair.js';
 
-const COMMAND = 'extension-bisect';
-const STATUS = 'extension-bisect';
+const COMMAND = PACKAGE_NAME;
+const LEGACY_COMMAND = 'extension-bisect';
+const STATUS = COMMAND;
 const MENU = [
   ['Run automatic conflict bisect', 'run'],
   ['Profile startup performance', 'profile'],
@@ -103,7 +104,7 @@ async function pickCandidate(ctx, discovery, title, predicate, alternatives = []
   return candidates[choices.indexOf(selected)];
 }
 
-export default function extensionBisect(pi) {
+export default function agentHarnessBisect(pi) {
   let activeController;
   let busy = false;
   pi.on('session_shutdown', () => activeController?.abort());
@@ -207,8 +208,8 @@ export default function extensionBisect(pi) {
     ctx.ui.notify(`Applied ${action}. Recovery record:\n${result.journal}\nRestart Pi to use the updated configuration.`, 'info');
   }
 
-  pi.registerCommand(COMMAND, {
-    description: 'Find conflicting extensions, measure startup, and manage repairs',
+  const commandDefinition = {
+    description: 'Agent Harness Bisect: diagnose Pi extension conflicts, measure startup, and manage repairs',
     getArgumentCompletions(prefix) {
       const choices = ACTIONS.filter((action) => action.startsWith(prefix));
       return choices.length ? choices.map((value) => ({ value, label: value })) : null;
@@ -224,12 +225,12 @@ export default function extensionBisect(pi) {
         const command = parseCommand(splitCommand(raw));
         let { action, args } = command;
         if (action === 'menu') {
-          const choice = await ctx.ui.select('Extension Bisect', MENU.map(([label]) => label));
+          const choice = await ctx.ui.select('Agent Harness Bisect', MENU.map(([label]) => label));
           action = MENU.find(([label]) => label === choice)?.[1];
           if (!action) return;
         }
         if (action === 'help') {
-          await showText(ctx, 'Extension Bisect help', helpText(`/${COMMAND}`, false));
+          await showText(ctx, 'Agent Harness Bisect help', helpText(`/${COMMAND}`, false));
           return;
         }
         const request = requestFor(ctx, command.request);
@@ -243,7 +244,7 @@ export default function extensionBisect(pi) {
             (progress) => runDiagnostic(action, request, args, { ...options, ...progress }));
           const repairable = saved.report.verified && saved.report.candidates.some((candidate) =>
             saved.report.culpritIds.includes(candidate.id) && candidate.scope !== 'temporary');
-          const choice = await showText(ctx, 'Extension Bisect result', resultText(saved), repairable);
+          const choice = await showText(ctx, 'Agent Harness Bisect result', resultText(saved), repairable);
           if (choice === 'disable') await repair(ctx, 'disable', request, [], saved.report);
         } else if (action === 'disable' || action === 'rollback') {
           await repair(ctx, action, request, args);
@@ -266,5 +267,10 @@ export default function extensionBisect(pi) {
         busy = false;
       }
     },
+  };
+  pi.registerCommand(COMMAND, commandDefinition);
+  pi.registerCommand(LEGACY_COMMAND, {
+    ...commandDefinition,
+    description: `Legacy alias for /${COMMAND}`,
   });
 }

@@ -2,7 +2,7 @@ import { basename, dirname, join, relative } from 'node:path';
 import { statSync } from 'node:fs';
 import semver from 'semver';
 import {
-  BUILTINS, PACKAGE_NAME, absolutePath, cleanText, digest, entryDigest, isBuiltin, pathKey,
+  BUILTINS, LEGACY_PACKAGE_NAME, PACKAGE_NAME, absolutePath, cleanText, digest, entryDigest, isBuiltin, pathKey,
   readJson, readOptionalText,
 } from './common.js';
 import { extensionEntryPath, resolveCliSource } from './host.js';
@@ -230,7 +230,7 @@ export async function discoverInventory(sdk, request) {
   const candidates = resources.extensions
     .filter((entry) => pathKey(entry.path) !== pathKey(extensionEntryPath()))
     .map((entry) => toCandidate(entry, request.host))
-    .filter((candidate) => candidate.packageName !== PACKAGE_NAME || !candidate.packageRoot ||
+    .filter((candidate) => ![PACKAGE_NAME, LEGACY_PACKAGE_NAME].includes(candidate.packageName) || !candidate.packageRoot ||
       pathKey(candidate.path) !== pathKey(join(candidate.packageRoot, 'src', 'extension.js')));
   return {
     cwd: request.cwd,
@@ -269,7 +269,7 @@ export function selectCandidates(inventory, ids = []) {
   const selected = enabled.filter((candidate) => requested.has(candidate.id));
   if (selected.length !== requested.size) {
     const known = new Set(selected.map((candidate) => candidate.id));
-    throw new Error(`Unknown or disabled extension IDs: ${[...requested].filter((id) => !known.has(id)).join(', ')}`);
+    throw new Error(`Unknown or disabled plugin IDs: ${[...requested].filter((id) => !known.has(id)).join(', ')}`);
   }
   return selected;
 }

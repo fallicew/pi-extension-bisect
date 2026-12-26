@@ -2,4 +2,3 @@ node_modules/
 *.tgz
 coverage/
 .pi/
-/README.zh-CN.md

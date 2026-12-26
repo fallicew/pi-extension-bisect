@@ -34,11 +34,17 @@ export async function runReplay(request, path, options = {}) {
   return saveReport({ ...request, cwd: reproduction.cwd || request.cwd }, null, reproduction.candidates, data, opts);
 }
 
+function harnessLabel(host) {
+  return host?.kind === 'generic' ? `${host.name} ${host.version}` : `Pi ${host.version}`;
+}
+
 export function inventoryText(discovery) {
   const enabled = discovery.candidates.filter((candidate) => candidate.enabled).length;
   return [
-    `Pi ${discovery.host.version} · ${enabled} enabled / ${discovery.candidates.length} entries`,
-    `Project resources: ${discovery.projectTrusted ? 'included' : 'excluded'}`,
+    `${harnessLabel(discovery.host)} · ${enabled} enabled / ${discovery.candidates.length} entries`,
+    ...(discovery.host?.kind === 'generic'
+      ? [`UI mode: ${discovery.host.uiMode} · ${discovery.host.protocol} protocol`]
+      : [`Project resources: ${discovery.projectTrusted ? 'included' : 'excluded'}`]),
     ...discovery.candidates.map((candidate) => `${candidate.enabled ? '[on] ' : '[off]'} ${candidate.id}  ${candidate.label}  (${candidate.compatibility.status})`),
     ...discovery.issues.map((issue) => `Discovery warning: ${issue}`),
   ].map((line) => cleanText(line, 1000)).join('\n');
@@ -51,7 +57,11 @@ function timing(value) {
 export function resultText(saved) {
   const { report, reportPath, reproPath } = saved;
   const candidates = new Map(report.candidates.map((candidate) => [candidate.id, candidate]));
-  const lines = [`Pi ${report.pi.version} · ${report.kind} · ${report.status}`];
+  const identity = report.harness || report.pi;
+  const label = identity?.kind === 'generic'
+    ? `${identity.name} ${identity.version} · ${identity.uiMode || 'headless'}/${identity.protocol || 'exit-code'}`
+    : `Pi ${identity?.version || 'unknown'}`;
+  const lines = [`${label} · ${report.kind} · ${report.status}`];
   if (report.kind === 'bisect') {
     lines.push(report.message, `${report.trace.length} probes`);
     if (report.target) lines.push(`Selected error: ${report.target.description || report.target.value}`);
@@ -62,7 +72,8 @@ export function resultText(saved) {
     for (const alternative of report.alternatives || []) {
       const label = candidates.get(alternative.id)?.label || alternative.id;
       const state = alternative.status === 'pass' ? 'passed' : alternative.targetCleared ? 'other failure remains' : 'selected error remains';
-      lines.push(`Disable preview: ${label} → ${state}`);
+      const preview = report.harness ? 'Test without' : 'Disable preview';
+      lines.push(`${preview}: ${label} → ${state}`);
     }
     if (reproPath) lines.push(`Reproduction: ${reproPath}`);
   } else if (report.kind === 'profile' || report.kind === 'check') {
@@ -72,7 +83,8 @@ export function resultText(saved) {
     for (const row of rows) {
       const label = candidates.get(row.id)?.label || row.id;
       const delta = row.deltaMs === null ? '—' : `${row.deltaMs >= 0 ? '+' : ''}${row.deltaMs} ms`;
-      lines.push(`${row.id}  ${row.status.toUpperCase()}  ${timing(row.medianMs)}  (${delta})  ${label} [peer: ${row.compatibility.status}]`);
+      const metadata = report.harness ? '' : ` [peer: ${row.compatibility.status}]`;
+      lines.push(`${row.id}  ${row.status.toUpperCase()}  ${timing(row.medianMs)}  (${delta})  ${label}${metadata}`);
       for (const issue of row.issues.slice(0, 1)) lines.push(`  ${issue.message}`);
     }
     for (const issue of report.fullSet.issues.slice(0, 3)) lines.push(`Full-set error: ${issue.message}`);

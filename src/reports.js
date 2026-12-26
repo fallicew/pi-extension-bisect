@@ -1,8 +1,10 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
-import { BUILTINS, SCHEMA_VERSION, entryDigest, readJson } from './common.js';
+import { BUILTINS, LEGACY_PACKAGE_NAME, PACKAGE_NAME, SCHEMA_VERSION, entryDigest, readJson } from './common.js';
 import { publicCandidate, publicInventory } from './inventory.js';
 import { matchesTarget, probe } from './probe.js';
+
+const REPRO_KIND = `${PACKAGE_NAME}-repro`;
 
 export function createArtifactDir(base, prefix) {
   mkdirSync(base, { recursive: true, mode: 0o700 });
@@ -21,7 +23,12 @@ export function saveReport(request, inventory, candidates, data, options = {}) {
   const result = {
     schemaVersion: SCHEMA_VERSION,
     generatedAt: new Date().toISOString(),
-    pi: { name: request.host.name, version: request.host.version, root: request.host.root },
+    ...(request.host.kind === 'generic'
+      ? { harness: {
+          kind: 'generic', name: request.host.name, version: request.host.version,
+          adapter: request.host.adapterPath, protocol: request.host.protocol, uiMode: request.host.uiMode,
+        } }
+      : { pi: { name: request.host.name, version: request.host.version, root: request.host.root } }),
     node: process.version,
     workspace: options.workspace || 'scratch',
     cwd: request.cwd,
@@ -36,10 +43,10 @@ export function saveReport(request, inventory, candidates, data, options = {}) {
     const selected = new Set(data.culpritIds);
     const reproduction = {
       schemaVersion: SCHEMA_VERSION,
-      kind: 'pi-extension-bisect-repro',
+      kind: REPRO_KIND,
       verified: data.verified,
       generatedAt: result.generatedAt,
-      pi: result.pi,
+      ...(result.harness ? { harness: result.harness } : { pi: result.pi }),
       node: result.node,
       workspace: result.workspace,
       cwd: request.cwd,
@@ -56,7 +63,7 @@ export function saveReport(request, inventory, candidates, data, options = {}) {
 
 export function loadReproduction(path) {
   const data = readJson(path, 4 * 1024 * 1024);
-  if (data.schemaVersion !== SCHEMA_VERSION || data.kind !== 'pi-extension-bisect-repro' ||
+  if (data.schemaVersion !== SCHEMA_VERSION || ![REPRO_KIND, `${LEGACY_PACKAGE_NAME}-repro`].includes(data.kind) ||
       !Array.isArray(data.candidates) || !data.candidates.length || data.candidates.length > 2048 ||
       !data.target || !['signature', 'contains'].includes(data.target.type) ||
       typeof data.target.value !== 'string' || !data.target.value || data.target.value.length > 8192 ||
@@ -81,8 +88,9 @@ export function loadReproduction(path) {
 export async function replay(request, reproduction, options) {
   const candidates = reproduction.candidates;
   const drift = [];
-  if (reproduction.pi?.version !== request.host.version) {
-    drift.push(`Pi version changed: ${reproduction.pi?.version || 'unknown'} → ${request.host.version}`);
+  const recordedHost = reproduction.harness || reproduction.pi;
+  if (recordedHost?.version !== request.host.version || (reproduction.harness && recordedHost?.name !== request.host.name)) {
+    drift.push(`${request.host.kind === 'generic' ? 'Harness' : 'Pi'} version changed: ${recordedHost?.version || 'unknown'} → ${request.host.version}`);
   }
   if (reproduction.node && reproduction.node !== process.version) {
     drift.push(`Node version changed: ${reproduction.node} → ${process.version}`);
